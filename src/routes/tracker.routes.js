@@ -8,6 +8,10 @@ const {
   uploadTrackerScreenshot,
 } = require('../controllers/trackerScreenshotController');
 const {
+  getProductivitySummary,
+  upsertProductivityBucket,
+} = require('../controllers/trackerProductivityController');
+const {
   getTrackerScreenshotSettingsHandler,
   updateTrackerScreenshotSettings,
 } = require('../controllers/trackerSettingsController');
@@ -52,5 +56,7 @@ router.post(
   trackerUpload.single('screenshot'),
   uploadTrackerScreenshot
 );
+router.get('/productivity', protect, checkPermission('attendance.read'), getProductivitySummary);
+router.post('/productivity', protect, checkPermission('attendance.checkin'), upsertProductivityBucket);
 
 module.exports = router;

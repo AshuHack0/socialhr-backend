@@ -3,6 +3,7 @@ const { Server } = require('socket.io');
 
 const { buildCorsOptions } = require('../config/cors');
 const User = require('../models/User');
+const { logSocket } = require('../utils/socketLogger');
 
 let io;
 const onlineUsers = new Map();
@@ -72,6 +73,7 @@ const initializeSocket = (server) => {
     const token = socket.handshake.auth && socket.handshake.auth.token;
 
     if (!token) {
+      logSocket('auth.rejected', { socketId: socket.id, reason: 'missing_token' });
       return next(new Error('Authentication required'));
     }
 
@@ -82,13 +84,25 @@ const initializeSocket = (server) => {
         .populate('employeeId', 'firstName lastName employeeCode designation department profilePicture');
 
       if (!user || !user.isActive) {
+        logSocket('auth.rejected', { socketId: socket.id, reason: 'inactive_or_missing_user' });
         return next(new Error('Unauthorized'));
       }
 
       socket.user = user;
       socket.userId = user._id.toString();
+      logSocket('auth.ok', {
+        socketId: socket.id,
+        userId: socket.userId,
+        email: user.email,
+        role: user.role,
+      });
       next();
     } catch (error) {
+      logSocket('auth.rejected', {
+        socketId: socket.id,
+        reason: 'invalid_token',
+        message: error.message,
+      });
       next(new Error('Unauthorized'));
     }
   });
@@ -100,10 +114,21 @@ const initializeSocket = (server) => {
       const existing = onlineUsers.get(socket.userId);
       if (existing) {
         existing.socketIds.add(socket.id);
+        logSocket('connection.duplicate_tab', {
+          socketId: socket.id,
+          userId: socket.userId,
+          tabs: existing.socketIds.size,
+        });
       } else {
         onlineUsers.set(socket.userId, {
           socketIds: new Set([socket.id]),
           user: buildPresencePayload(socket.user),
+        });
+        logSocket('connection.online', {
+          socketId: socket.id,
+          userId: socket.userId,
+          email: socket.user?.email,
+          onlineCount: onlineUsers.size,
         });
       }
     }
@@ -111,24 +136,40 @@ const initializeSocket = (server) => {
     userLastActive.delete(socket.userId);
 
     socket.on('conversation:join', (conversationId) => {
-      socket.join(`conversation:${conversationId}`);
+      const roomId = String(conversationId || '').trim();
+      if (!roomId) return;
+      socket.join(`conversation:${roomId}`);
+      logSocket('conversation.join', { socketId: socket.id, userId: socket.userId, conversationId: roomId });
     });
 
     socket.on('conversation:leave', (conversationId) => {
-      socket.leave(`conversation:${conversationId}`);
+      const roomId = String(conversationId || '').trim();
+      if (!roomId) return;
+      socket.leave(`conversation:${roomId}`);
+      logSocket('conversation.leave', { socketId: socket.id, userId: socket.userId, conversationId: roomId });
     });
 
     socket.on('tracker:status', (payload) => {
       const entry = onlineUsers.get(socket.userId);
       if (!entry) return;
 
-      entry.user.tracker = cleanTrackerStatus(payload);
+      const tracker = cleanTrackerStatus(payload);
+      entry.user.tracker = tracker;
+      logSocket('tracker.status', {
+        userId: socket.userId,
+        socketId: socket.id,
+        status: tracker.status,
+        running: tracker.running,
+        inactive: tracker.inactive,
+        elapsedMs: tracker.elapsedMs,
+        sessionId: tracker.sessionId,
+      });
       emitPresence();
     });
 
     emitPresence();
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', (reason) => {
       const entry = onlineUsers.get(socket.userId);
       if (!entry) return;
 
@@ -136,6 +177,19 @@ const initializeSocket = (server) => {
       if (entry.socketIds.size === 0) {
         onlineUsers.delete(socket.userId);
         userLastActive.set(socket.userId, new Date().toISOString());
+        logSocket('connection.offline', {
+          socketId: socket.id,
+          userId: socket.userId,
+          reason,
+          onlineCount: onlineUsers.size,
+        });
+      } else {
+        logSocket('connection.tab_closed', {
+          socketId: socket.id,
+          userId: socket.userId,
+          reason,
+          tabs: entry.socketIds.size,
+        });
       }
 
       emitPresence();
