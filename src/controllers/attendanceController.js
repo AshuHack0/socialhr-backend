@@ -21,6 +21,60 @@ const parsePagination = (req) => ({
   limit: Math.min(Math.max(Number(req.query.limit) || 15, 1), 100),
 });
 
+const startOfLocalDay = (date = new Date()) => new Date(date.getFullYear(), date.getMonth(), date.getDate());
+const endOfLocalDay = (date = new Date()) =>
+  new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+
+const resolveLeaderboardRange = (range = 'month') => {
+  const now = new Date();
+  const normalized = String(range || 'month').toLowerCase();
+
+  if (normalized === 'today') {
+    return {
+      label: 'Today',
+      startDate: startOfLocalDay(now),
+      endDate: endOfLocalDay(now),
+    };
+  }
+
+  if (normalized === 'week') {
+    const startDate = startOfLocalDay(now);
+    startDate.setDate(startDate.getDate() - ((startDate.getDay() + 6) % 7));
+    const endDate = endOfLocalDay(new Date(startDate));
+    endDate.setDate(startDate.getDate() + 6);
+    return {
+      label: 'This Week',
+      startDate,
+      endDate,
+    };
+  }
+
+  return {
+    label: 'This Month',
+    startDate: new Date(now.getFullYear(), now.getMonth(), 1),
+    endDate: endOfLocalDay(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
+  };
+};
+
+const hoursToMs = (value) => {
+  if (value == null) return 0;
+  if (typeof value === 'number') return value * 60 * 60 * 1000;
+  if (typeof value === 'object' && typeof value.toString === 'function') {
+    const parsed = Number(value.toString());
+    return Number.isFinite(parsed) ? parsed * 60 * 60 * 1000 : 0;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed * 60 * 60 * 1000 : 0;
+};
+
+const sessionDurationMs = (session, now = new Date()) => {
+  if (!session?.startTime) return 0;
+  const start = new Date(session.startTime).getTime();
+  const end = session.endTime ? new Date(session.endTime).getTime() : now.getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+  return end - start;
+};
+
 const emitAttendanceUpdate = (req, attendance, action) => {
   const attendancePayload = typeof attendance?.toJSON === 'function' ? attendance.toJSON() : attendance;
 
@@ -183,6 +237,82 @@ const listAttendance = catchAsync(async (req, res) => {
   });
 });
 
+const getAttendanceLeaderboard = catchAsync(async (req, res) => {
+  const { startDate, endDate, label } = resolveLeaderboardRange(req.query.range);
+  const [employees, records] = await Promise.all([
+    Employee.find({ isActive: true }).select('firstName lastName employeeCode department designation').lean(),
+    Attendance.find({
+      date: { $gte: startDate, $lte: endDate },
+    })
+      .select('employeeId date sessions workingHours status')
+      .lean(),
+  ]);
+
+  const employeeMap = new Map(
+    employees.map((employee) => [
+      employee._id.toString(),
+      {
+        employeeId: employee._id,
+        name: [employee.firstName, employee.lastName].filter(Boolean).join(' ').trim() || employee.employeeCode,
+        employeeCode: employee.employeeCode,
+        department: employee.department || '',
+        designation: employee.designation || '',
+        totalMs: 0,
+        activeDays: new Set(),
+        sessions: 0,
+        live: false,
+      },
+    ])
+  );
+
+  const now = new Date();
+  for (const record of records) {
+    const row = employeeMap.get(record.employeeId?.toString());
+    if (!row) continue;
+    const sessions = Array.isArray(record.sessions) ? record.sessions : [];
+    const sessionMs = sessions.reduce((sum, session) => sum + sessionDurationMs(session, now), 0);
+    const totalMs = sessionMs || hoursToMs(record.workingHours);
+    if (totalMs > 0) row.activeDays.add(new Date(record.date).toISOString().slice(0, 10));
+    row.totalMs += totalMs;
+    row.sessions += sessions.length || (totalMs > 0 ? 1 : 0);
+    if (sessions.some((session) => session.startTime && !session.endTime)) row.live = true;
+  }
+
+  const leaderboard = [...employeeMap.values()]
+    .map((row) => ({
+      ...row,
+      activeDays: row.activeDays.size,
+      score: Math.round(row.totalMs / 60000) + row.activeDays.size * 25 + row.sessions * 3,
+    }))
+    .sort((a, b) => b.totalMs - a.totalMs || b.activeDays - a.activeDays || a.name.localeCompare(b.name))
+    .map((row, index) => ({
+      rank: index + 1,
+      employeeId: row.employeeId,
+      name: row.name,
+      employeeCode: row.employeeCode,
+      department: row.department,
+      designation: row.designation,
+      totalMs: row.totalMs,
+      totalHours: Math.round((row.totalMs / 3600000) * 100) / 100,
+      activeDays: row.activeDays,
+      sessions: row.sessions,
+      score: row.score,
+      live: row.live,
+    }));
+
+  res.status(200).json({
+    success: true,
+    data: {
+      range: req.query.range || 'month',
+      label,
+      startDate,
+      endDate,
+      generatedAt: new Date(),
+      leaderboard,
+    },
+  });
+});
+
 const updateAttendanceManually = catchAsync(async (req, res) => {
   const attendance = await Attendance.findById(req.params.id);
 
@@ -253,6 +383,7 @@ module.exports = {
   checkInAttendance,
   checkOutAttendance,
   getAttendanceSummaryForEmployee,
+  getAttendanceLeaderboard,
   getTodayAttendanceStatus,
   listAttendance,
   pauseAttendanceSession,

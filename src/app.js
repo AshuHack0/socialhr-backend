@@ -30,7 +30,9 @@ const reportRoutes = require('./routes/report.routes');
 const roleRoutes = require('./routes/role.routes');
 const shiftRoutes = require('./routes/shift.routes');
 const standupRoutes = require('./routes/standup.routes');
+const trackerRoutes = require('./routes/tracker.routes');
 const taskRoutes = require('./routes/task.routes');
+const timesheetRoutes = require('./routes/timesheet.routes');
 
 const app = express();
 
@@ -86,6 +88,7 @@ app.use('/api/leave-policies', leavePolicyRoutes);
 app.use('/api/leave-requests', leaveRequestRoutes);
 app.use('/api/leave-types', leaveTypeRoutes);
 app.use('/api/tasks', taskRoutes);
+app.use('/api/timesheets', timesheetRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/employee-documents', employeeDocumentRoutes);
 app.use('/api/roles', roleRoutes);
@@ -96,6 +99,7 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/shifts', shiftRoutes);
 app.use('/api/standup', standupRoutes);
+app.use('/api/tracker', trackerRoutes);
 
 app.use((req, res) => {
   res.status(404).json({

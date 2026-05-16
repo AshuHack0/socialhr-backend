@@ -4,6 +4,7 @@ const {
   addManualSession,
   checkInAttendance,
   checkOutAttendance,
+  getAttendanceLeaderboard,
   getTodayAttendanceStatus,
   listAttendance,
   pauseAttendanceSession,
@@ -20,6 +21,7 @@ const router = express.Router();
 // Literal routes must be declared before parameterised ones.
 
 router.get('/today', protect, checkPermission('attendance.read'), getTodayAttendanceStatus);
+router.get('/leaderboard', protect, checkPermission('attendance.read'), getAttendanceLeaderboard);
 router.post('/session/start', protect, checkPermission('attendance.checkin'), startAttendanceSession);
 router.post('/session/pause', protect, checkPermission('attendance.checkout'), pauseAttendanceSession);
 router.post('/session/stop', protect, checkPermission('attendance.checkout'), stopAttendanceSession);
